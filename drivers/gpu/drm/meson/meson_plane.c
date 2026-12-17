@@ -76,7 +76,10 @@ static int meson_plane_atomic_check(struct drm_plane *plane,
 {
 	struct drm_plane_state *new_plane_state = drm_atomic_get_new_plane_state(state,
 										 plane);
+	struct meson_plane *meson_plane = to_meson_plane(plane);
+	struct meson_drm *priv = meson_plane->priv;
 	struct drm_crtc_state *crtc_state;
+	bool can_position;
 
 	if (!new_plane_state->crtc)
 		return 0;
@@ -87,15 +90,24 @@ static int meson_plane_atomic_check(struct drm_plane *plane,
 		return PTR_ERR(crtc_state);
 
 	/*
+	 * On G12A the OSD blender places the OSD1 window inside a canvas of
+	 * the CRTC size (DIN0 scope), the area outside it is transparent, so
+	 * the plane may be positioned anywhere. Compositors such as
+	 * drm_hwcomposer put the bottom-most layer on the primary plane,
+	 * which is not always a full-screen layer.
+	 */
+	can_position = meson_vpu_is_compatible(priv, VPU_COMPATIBLE_G12A);
+
+	/*
 	 * Only allow :
 	 * - Upscaling up to 5x, vertical and horizontal
-	 * - Final coordinates must match crtc size
+	 * - Final coordinates must match crtc size, except on G12A
 	 */
 	return drm_atomic_helper_check_plane_state(new_plane_state,
 						   crtc_state,
 						   FRAC_16_16(1, 5),
 						   DRM_PLANE_NO_SCALING,
-						   false, true);
+						   can_position, true);
 }
 
 #define MESON_MOD_AFBC_VALID_BITS (AFBC_FORMAT_MOD_BLOCK_SIZE_16x16 |	\
@@ -360,8 +372,15 @@ static void meson_plane_atomic_update(struct drm_plane *plane,
 	if (meson_vpu_is_compatible(priv, VPU_COMPATIBLE_G12A)) {
 		priv->viu.osd_blend_din0_scope_h = ((dest.x2 - 1) << 16) | dest.x1;
 		priv->viu.osd_blend_din0_scope_v = ((dest.y2 - 1) << 16) | dest.y1;
-		priv->viu.osb_blend0_size = dst_h << 16 | dst_w;
-		priv->viu.osb_blend1_size = dst_h << 16 | dst_w;
+		/* The blender canvas is the whole CRTC, not the OSD1 window */
+		unsigned int blend_w = new_state->crtc->mode.hdisplay;
+		unsigned int blend_h = new_state->crtc->mode.vdisplay;
+
+		if (new_state->crtc->mode.flags & DRM_MODE_FLAG_INTERLACE)
+			blend_h /= 2;
+
+		priv->viu.osb_blend0_size = blend_h << 16 | blend_w;
+		priv->viu.osb_blend1_size = blend_h << 16 | blend_w;
 	}
 
 	/* Update Canvas with buffer address */
