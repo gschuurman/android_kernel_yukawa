@@ -1849,6 +1849,7 @@
 
 #define VIU_OSD_BLEND_CTRL 0x39b0
 #define		VIU_OSD_BLEND_REORDER(dest, src)      ((src) << (dest * 4))
+#define		VIU_OSD_BLEND_DIN_PREMULT_EN(bits)    ((bits & 0xf) << 16)
 #define		VIU_OSD_BLEND_DIN_EN(bits)            ((bits & 0xf) << 20)
 #define		VIU_OSD_BLEND1_DIN3_BYPASS_TO_DOUT1   BIT(24)
 #define		VIU_OSD_BLEND1_DOUT_BYPASS_TO_BLEND2  BIT(25)
@@ -1900,6 +1901,8 @@
 #define		OSD_BLEND_POSTBLD_SRC_VD2       (2 << 8)
 #define		OSD_BLEND_POSTBLD_SRC_OSD1      (3 << 8)
 #define		OSD_BLEND_POSTBLD_SRC_OSD2      (4 << 8)
+#define		OSD_BLEND_POSTBLD_SRC_MASK      GENMASK(11, 8)
+#define		OSD_BLEND_POSTBLD_PREMULT_EN    BIT(16)
 #define		OSD_BLEND_PATH_SEL_ENABLE       BIT(20)
 
 #define VPP_POST_BLEND_BLEND_DUMMY_DATA 0x3968

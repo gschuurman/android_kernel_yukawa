@@ -78,32 +78,45 @@ static int eotf_bypass_coeff[EOTF_COEFF_SIZE] = {
 	EOTF_COEFF_RIGHTSHIFT /* right shift */
 };
 
-static void meson_viu_set_g12a_osd1_matrix(struct meson_drm *priv,
-					   int *m, bool csc_on)
+/*
+ * The VPP WRAP OSD1, OSD2 and OSD3 matrices have the same layout; the offsets
+ * below are relative to VPP_WRAP_OSDx_MATRIX_COEF00_01.
+ */
+#define VPP_WRAP_OSD_MATRIX_COEF00_01		0x0
+#define VPP_WRAP_OSD_MATRIX_COEF02_10		0x1
+#define VPP_WRAP_OSD_MATRIX_COEF11_12		0x2
+#define VPP_WRAP_OSD_MATRIX_COEF20_21		0x3
+#define VPP_WRAP_OSD_MATRIX_COEF22		0x4
+#define VPP_WRAP_OSD_MATRIX_OFFSET0_1		0x9
+#define VPP_WRAP_OSD_MATRIX_OFFSET2		0xa
+#define VPP_WRAP_OSD_MATRIX_PRE_OFFSET0_1	0xb
+#define VPP_WRAP_OSD_MATRIX_PRE_OFFSET2		0xc
+#define VPP_WRAP_OSD_MATRIX_EN_CTRL		0xd
+
+static void meson_viu_set_g12a_osd_matrix(struct meson_drm *priv,
+					  unsigned int base, int *m,
+					  bool csc_on)
 {
-	/* VPP WRAP OSD1 matrix */
+#define WRAP_REG(r) (priv->io_base + _REG(base + VPP_WRAP_OSD_MATRIX_##r))
 	writel(((m[0] & 0xfff) << 16) | (m[1] & 0xfff),
-		priv->io_base + _REG(VPP_WRAP_OSD1_MATRIX_PRE_OFFSET0_1));
-	writel(m[2] & 0xfff,
-		priv->io_base + _REG(VPP_WRAP_OSD1_MATRIX_PRE_OFFSET2));
+		WRAP_REG(PRE_OFFSET0_1));
+	writel(m[2] & 0xfff, WRAP_REG(PRE_OFFSET2));
 	writel(((m[3] & 0x1fff) << 16) | (m[4] & 0x1fff),
-		priv->io_base + _REG(VPP_WRAP_OSD1_MATRIX_COEF00_01));
+		WRAP_REG(COEF00_01));
 	writel(((m[5] & 0x1fff) << 16) | (m[6] & 0x1fff),
-		priv->io_base + _REG(VPP_WRAP_OSD1_MATRIX_COEF02_10));
+		WRAP_REG(COEF02_10));
 	writel(((m[7] & 0x1fff) << 16) | (m[8] & 0x1fff),
-		priv->io_base + _REG(VPP_WRAP_OSD1_MATRIX_COEF11_12));
+		WRAP_REG(COEF11_12));
 	writel(((m[9] & 0x1fff) << 16) | (m[10] & 0x1fff),
-		priv->io_base + _REG(VPP_WRAP_OSD1_MATRIX_COEF20_21));
-	writel((m[11] & 0x1fff),
-		priv->io_base +	_REG(VPP_WRAP_OSD1_MATRIX_COEF22));
+		WRAP_REG(COEF20_21));
+	writel((m[11] & 0x1fff), WRAP_REG(COEF22));
 
 	writel(((m[18] & 0xfff) << 16) | (m[19] & 0xfff),
-		priv->io_base + _REG(VPP_WRAP_OSD1_MATRIX_OFFSET0_1));
-	writel(m[20] & 0xfff,
-		priv->io_base + _REG(VPP_WRAP_OSD1_MATRIX_OFFSET2));
+		WRAP_REG(OFFSET0_1));
+	writel(m[20] & 0xfff, WRAP_REG(OFFSET2));
 
-	writel_bits_relaxed(BIT(0), csc_on ? BIT(0) : 0,
-		priv->io_base + _REG(VPP_WRAP_OSD1_MATRIX_EN_CTRL));
+	writel_bits_relaxed(BIT(0), csc_on ? BIT(0) : 0, WRAP_REG(EN_CTRL));
+#undef WRAP_REG
 }
 
 static void meson_viu_set_osd_matrix(struct meson_drm *priv,
@@ -420,14 +433,26 @@ void meson_viu_init(struct meson_drm *priv)
 			    priv->io_base + _REG(VIU_OSD1_CTRL_STAT));
 	writel_bits_relaxed(VIU_OSD1_OSD_BLK_ENABLE | VIU_OSD1_OSD_ENABLE, 0,
 			    priv->io_base + _REG(VIU_OSD2_CTRL_STAT));
+	if (meson_vpu_is_compatible(priv, VPU_COMPATIBLE_G12A))
+		writel_bits_relaxed(VIU_OSD1_OSD_BLK_ENABLE |
+				    VIU_OSD1_OSD_ENABLE, 0,
+				    priv->io_base + _REG(VIU_OSD3_CTRL_STAT));
 
 	/* On GXL/GXM, Use the 10bit HDR conversion matrix */
 	if (meson_vpu_is_compatible(priv, VPU_COMPATIBLE_GXM) ||
 	    meson_vpu_is_compatible(priv, VPU_COMPATIBLE_GXL))
 		meson_viu_load_matrix(priv);
 	else if (meson_vpu_is_compatible(priv, VPU_COMPATIBLE_G12A)) {
-		meson_viu_set_g12a_osd1_matrix(priv, RGB709_to_YUV709l_coeff,
-					       true);
+		meson_viu_set_g12a_osd_matrix(priv,
+					      VPP_WRAP_OSD1_MATRIX_COEF00_01,
+					      RGB709_to_YUV709l_coeff, true);
+		/* OSD2 and OSD3 (overlay planes) use the same conversion */
+		meson_viu_set_g12a_osd_matrix(priv,
+					      VPP_WRAP_OSD2_MATRIX_COEF00_01,
+					      RGB709_to_YUV709l_coeff, true);
+		meson_viu_set_g12a_osd_matrix(priv,
+					      VPP_WRAP_OSD3_MATRIX_COEF00_01,
+					      RGB709_to_YUV709l_coeff, true);
 		/* fix green/pink color distortion from vendor u-boot */
 		writel_bits_relaxed(OSD1_HDR2_CTRL_REG_ONLY_MAT |
 				OSD1_HDR2_CTRL_VDIN0_HDR2_TOP_EN, 0,
@@ -447,6 +472,9 @@ void meson_viu_init(struct meson_drm *priv)
 
 	writel_relaxed(reg, priv->io_base + _REG(VIU_OSD1_FIFO_CTRL_STAT));
 	writel_relaxed(reg, priv->io_base + _REG(VIU_OSD2_FIFO_CTRL_STAT));
+	if (meson_vpu_is_compatible(priv, VPU_COMPATIBLE_G12A))
+		writel_relaxed(reg,
+			       priv->io_base + _REG(VIU_OSD3_FIFO_CTRL_STAT));
 
 	/* Set OSD alpha replace value */
 	writel_bits_relaxed(0xff << OSD_REPLACE_SHIFT,
@@ -455,6 +483,10 @@ void meson_viu_init(struct meson_drm *priv)
 	writel_bits_relaxed(0xff << OSD_REPLACE_SHIFT,
 			    0xff << OSD_REPLACE_SHIFT,
 			    priv->io_base + _REG(VIU_OSD2_CTRL_STAT2));
+	if (meson_vpu_is_compatible(priv, VPU_COMPATIBLE_G12A))
+		writel_bits_relaxed(0xff << OSD_REPLACE_SHIFT,
+				    0xff << OSD_REPLACE_SHIFT,
+				    priv->io_base + _REG(VIU_OSD3_CTRL_STAT2));
 
 	/* Disable VD1 AFBC */
 	/* di_mif0_en=0 mif0_to_vpp_en=0 di_mad_en=0 and afbc vd1 set=0*/
