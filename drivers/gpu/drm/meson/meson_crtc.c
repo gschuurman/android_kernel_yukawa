@@ -20,6 +20,7 @@
 
 #include "meson_crtc.h"
 #include "meson_plane.h"
+#include "meson_osd_plane.h"
 #include "meson_registers.h"
 #include "meson_venc.h"
 #include "meson_viu.h"
@@ -114,6 +115,8 @@ static void meson_g12a_crtc_atomic_enable(struct drm_crtc *crtc,
 			crtc_state->mode.vdisplay,
 			priv->io_base + _REG(VPP_OUT_H_V_SIZE));
 
+	meson_osd_overlays_crtc_enable(priv, &crtc_state->mode);
+
 	drm_crtc_vblank_on(crtc);
 }
 
@@ -160,6 +163,8 @@ static void meson_g12a_crtc_atomic_disable(struct drm_crtc *crtc,
 
 	priv->viu.vd1_enabled = false;
 	priv->viu.vd1_commit = false;
+
+	meson_osd_overlays_crtc_disable(priv);
 
 	if (crtc->state->event && !crtc->state->active) {
 		spin_lock_irq(&crtc->dev->event_lock);
@@ -224,6 +229,7 @@ static void meson_crtc_atomic_flush(struct drm_crtc *crtc,
 
 	priv->viu.osd1_commit = true;
 	priv->viu.vd1_commit = true;
+	meson_osd_overlays_flush(priv);
 }
 
 static const struct drm_crtc_helper_funcs meson_crtc_helper_funcs = {
@@ -387,6 +393,10 @@ void meson_crtc_irq(struct meson_drm *priv)
 
 		priv->viu.osd1_commit = false;
 	}
+
+	/* Update the OSD2/OSD3 overlay planes */
+	if (priv->num_osd_overlays)
+		meson_osd_overlays_irq(priv);
 
 	/* Update the VD1 registers */
 	if (priv->viu.vd1_enabled && priv->viu.vd1_commit) {

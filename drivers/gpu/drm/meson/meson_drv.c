@@ -30,6 +30,7 @@
 #include "meson_drv.h"
 #include "meson_overlay.h"
 #include "meson_plane.h"
+#include "meson_osd_plane.h"
 #include "meson_osd_afbcd.h"
 #include "meson_registers.h"
 #include "meson_encoder_cvbs.h"
@@ -56,6 +57,11 @@
  * - Powering up video processing HW blocks
  * - Powering Up HDMI controller and PHY
  */
+
+static unsigned int osd_overlays = 1;
+module_param(osd_overlays, uint, 0444);
+MODULE_PARM_DESC(osd_overlays,
+		 "G12A+: OSD overlay planes to expose: 0 none, 1 OSD2, 2 OSD2+OSD3 (default 1)");
 
 static const struct drm_mode_config_funcs meson_mode_config_funcs = {
 	.atomic_check        = drm_atomic_helper_check,
@@ -335,6 +341,10 @@ static int meson_drv_bind_master(struct device *dev, bool has_components)
 	if (ret)
 		goto exit_afbcd;
 
+	ret = meson_osd_overlays_create(priv, osd_overlays);
+	if (ret)
+		goto exit_afbcd;
+
 	ret = meson_crtc_create(priv);
 	if (ret)
 		goto exit_afbcd;
@@ -360,6 +370,7 @@ static int meson_drv_bind_master(struct device *dev, bool has_components)
 uninstall_irq:
 	free_irq(priv->vsync_irq, drm);
 exit_afbcd:
+	meson_osd_overlays_free_canvas(priv);
 	if (priv->afbcd.ops)
 		priv->afbcd.ops->exit(priv);
 free_canvas_vd1_2:
@@ -398,6 +409,7 @@ static void meson_drv_unbind(struct device *dev)
 		meson_canvas_free(priv->canvas, priv->canvas_id_vd1_0);
 		meson_canvas_free(priv->canvas, priv->canvas_id_vd1_1);
 		meson_canvas_free(priv->canvas, priv->canvas_id_vd1_2);
+		meson_osd_overlays_free_canvas(priv);
 	}
 
 	drm_dev_unregister(drm);

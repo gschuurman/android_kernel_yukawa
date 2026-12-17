@@ -16,6 +16,27 @@ struct drm_device;
 struct drm_plane;
 struct meson_drm;
 struct meson_afbcd_ops;
+struct meson_osd_overlay_desc;
+struct meson_osd_plane;
+
+#define MESON_MAX_OSD_OVERLAYS	2
+
+/* Shadow state of an OSD2/OSD3 overlay plane, applied at vsync */
+struct meson_osd_overlay_state {
+	bool enabled;		/* wanted by the last commit */
+	bool active;		/* enabled in hardware */
+	bool commit;
+	bool premult;
+	bool premult_hw;
+	uint32_t ctrl_stat;
+	uint32_t ctrl_stat2;
+	uint32_t blk0_cfg[5];
+	uint32_t scope_h;
+	uint32_t scope_v;
+	uint32_t addr;
+	uint32_t stride;
+	uint32_t height;
+};
 
 enum vpu_compatible {
 	VPU_COMPATIBLE_GXBB = 0,
@@ -52,11 +73,15 @@ struct meson_drm {
 	u8 canvas_id_vd1_0;
 	u8 canvas_id_vd1_1;
 	u8 canvas_id_vd1_2;
+	u8 canvas_id_osd_ovl[MESON_MAX_OSD_OVERLAYS];
 
 	struct drm_device *drm;
 	struct drm_crtc *crtc;
 	struct drm_plane *primary_plane;
 	struct drm_plane *overlay_plane;
+	unsigned int num_osd_overlays;
+	struct meson_osd_plane *osd_overlay_planes_mem;
+	const struct meson_osd_overlay_desc *osd_overlay_desc[MESON_MAX_OSD_OVERLAYS];
 	void *encoders[MESON_ENC_LAST];
 
 	const struct meson_drm_soc_limits *limits;
@@ -154,6 +179,9 @@ struct meson_drm {
 		uint32_t vpp_hsc_phase_ctrl;
 		uint32_t vpp_blend_vd2_h_start_end;
 		uint32_t vpp_blend_vd2_v_start_end;
+
+		struct meson_osd_overlay_state osd_ovl[MESON_MAX_OSD_OVERLAYS];
+		uint32_t osd_ovl_blend1_size;
 	} viu;
 
 	struct {
