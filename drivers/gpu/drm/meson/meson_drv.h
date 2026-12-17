@@ -26,8 +26,6 @@ struct meson_osd_overlay_state {
 	bool enabled;		/* wanted by the last commit */
 	bool active;		/* enabled in hardware */
 	bool commit;
-	bool premult;
-	bool premult_hw;
 	uint32_t ctrl_stat;
 	uint32_t ctrl_stat2;
 	uint32_t blk0_cfg[5];

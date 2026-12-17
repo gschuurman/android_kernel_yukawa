@@ -8,15 +8,25 @@
  *
  * Data path on G12A (OSD1 unchanged when no overlay plane is enabled):
  *
- *   OSD1 -> OSD blend DIN0 -- bypass ------------------> DOUT0 -> VPP OSD1 slot
- *   OSD3 -> OSD blend DIN2 --\
- *                             blend1 (full-screen canvas) -> DOUT1 -> VPP OSD2 slot
+ *   OSD1 -> OSD blend DIN0 -> blend0 ----------\
+ *   OSD3 -> OSD blend DIN2 --\                  blend2 -> DOUT0 -> VPP OSD1 slot
+ *                             blend1 ----------/
  *   OSD2 -> OSD blend DIN3 --/
  *
- * The VPP post-blender stacks the OSD2 slot over the OSD1 slot, which is over
- * VD1, so the overlay planes are always above the primary plane. Inside
- * blend1, DIN3 is stacked over DIN2. Areas of the blend1 canvas not covered
- * by an overlay get the blender dummy pixel, which has alpha 0.
+ * blend2 stacks the blend1 output over the blend0 output, so the overlay
+ * planes are always above the primary plane. Inside blend1, DIN3 is stacked
+ * over DIN2. Areas of a blender canvas not covered by a plane get the blender
+ * dummy pixel, which has alpha 0. Only the DOUT0 path gets the colour
+ * conversion the panel needs: overlays sent out through DOUT1 to the VPP OSD2
+ * slot show up purple.
+ *
+ * The blender mixes the planes after their RGB->YUV conversion. Its
+ * premultiplied mode adds the full YUV offset of the source on top of the
+ * destination, so premultiplied inputs turn translucent areas purple. The
+ * plane inputs are therefore blended as non-premultiplied and blend2 takes
+ * both blend0 and blend1 outputs as premultiplied (which they are), checked
+ * on the panel. Translucent pixels of premultiplied buffers then get their
+ * alpha applied twice, so they come out slightly darker but keep their hue.
  *
  * The VIU_OSD_BLEND_DINx_SCOPE registers are indexed by the OSD number, not
  * by the blender input the OSD is routed to (as in the Amlogic vendor driver
@@ -126,7 +136,7 @@ static u32 meson_osd_blend_ctrl_osd1_only(void)
  */
 static void meson_osd_blend_apply(struct meson_drm *priv)
 {
-	u32 din_en = BIT(0), premult = 0, ctrl;
+	u32 din_en = BIT(0), ctrl;
 	u32 reorder[4] = { 1, OSD_BLEND_REORDER_NONE, OSD_BLEND_REORDER_NONE,
 			   OSD_BLEND_REORDER_NONE };
 	bool any = false;
@@ -142,8 +152,6 @@ static void meson_osd_blend_apply(struct meson_drm *priv)
 		any = true;
 		din_en |= BIT(desc->din);
 		reorder[desc->din] = desc->osd;
-		if (st->premult)
-			premult |= BIT(desc->din);
 	}
 
 	if (!any) {
@@ -154,28 +162,21 @@ static void meson_osd_blend_apply(struct meson_drm *priv)
 		return;
 	}
 
-	/* OSD1 keeps bypassing blend0; the overlays go through blend1 */
+	/* OSD1 through blend0, the overlays through blend1, both into blend2 */
 	ctrl = (u32)VIU_OSD_BLEND_REORDER(0, reorder[0]) |
 	       (u32)VIU_OSD_BLEND_REORDER(1, reorder[1]) |
 	       (u32)VIU_OSD_BLEND_REORDER(2, reorder[2]) |
 	       (u32)VIU_OSD_BLEND_REORDER(3, reorder[3]) |
-	       (u32)VIU_OSD_BLEND_DIN_PREMULT_EN(premult) |
 	       (u32)VIU_OSD_BLEND_DIN_EN(din_en) |
-	       (u32)VIU_OSD_BLEND_DIN0_BYPASS_TO_DOUT0 |
-	       (u32)VIU_OSD_BLEND_BLEN2_PREMULT_EN(1) |
+	       (u32)VIU_OSD_BLEND_BLEN2_PREMULT_EN(3) |
 	       (u32)VIU_OSD_BLEND_HOLD_LINES(4);
 	writel_relaxed(ctrl, priv->io_base + _REG(VIU_OSD_BLEND_CTRL));
 
 	writel_relaxed(priv->viu.osd_ovl_blend1_size,
 		       priv->io_base + _REG(VIU_OSD_BLEND_BLEND1_SIZE));
 
-	/*
-	 * blend1 outputs premultiplied colour, tell the VPP post-blender so
-	 * (it then computes src + dst * (1 - src_alpha)).
-	 */
-	writel_relaxed(OSD_BLEND_PATH_SEL_ENABLE |
-		       OSD_BLEND_POSTBLD_SRC_OSD2 |
-		       OSD_BLEND_POSTBLD_PREMULT_EN,
+	/* everything leaves through DOUT0: the VPP OSD2 slot stays off */
+	writel_relaxed(OSD_BLEND_PATH_SEL_ENABLE,
 		       priv->io_base + _REG(OSD2_BLEND_SRC_CTRL));
 }
 
@@ -230,10 +231,9 @@ void meson_osd_overlays_irq(struct meson_drm *priv)
 		writel_relaxed(st->ctrl_stat,
 			       priv->io_base + _REG(desc->ctrl_stat));
 
-		if (!st->active || st->premult != st->premult_hw)
+		if (!st->active)
 			changed = true;
 		st->active = true;
-		st->premult_hw = st->premult;
 	}
 
 	if (changed)
@@ -401,13 +401,6 @@ static void meson_osd_plane_atomic_update(struct drm_plane *plane,
 	st->blk0_cfg[4] = (dst->y2 - 1) << 16 | dst->y1;
 	st->scope_h = (dst->x2 - 1) << 16 | dst->x1;
 	st->scope_v = (dst->y2 - 1) << 16 | dst->y1;
-
-	/*
-	 * Opaque pixels look the same either way; only tell the blender the
-	 * input is premultiplied when the pixel alpha is used.
-	 */
-	st->premult = !replace_alpha &&
-		      new_state->pixel_blend_mode == DRM_MODE_BLEND_PREMULTI;
 
 	st->addr = gem->dma_addr + fb->offsets[0];
 	st->stride = fb->pitches[0];
